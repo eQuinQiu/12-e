@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>🌱 繁星推薦志願試算系統</title>
+
+<style>
+body {
+  margin: 0;
+  font-family: "Noto Sans TC", system-ui, sans-serif;
+  background: #eaf6f8;
+}
+
+header {
+  background: linear-gradient(90deg, #1e88e5, #26a69a);
+  color: white;
+  padding: 20px;
+  font-size: 24px;
+}
+
+header small {
+  display: block;
+  font-size: 14px;
+  opacity: .9;
+}
+
+.panel, .result {
+  background: white;
+  margin: 20px;
+  padding: 20px;
+  border-radius: 14px;
+}
+
+.inputs {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+}
+
+select, input {
+  padding: 8px;
+  font-size: 14px;
+}
+
+button {
+  margin-top: 15px;
+  width: 100%;
+  padding: 14px;
+  font-size: 18px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #2196f3, #26a69a);
+  color: white;
+  cursor: pointer;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+}
+
+th, td {
+  padding: 10px;
+  border-bottom: 1px solid #ddd;
+}
+
+tr.safe { background: #e8f5e9; }
+tr.warn { background: #fffde7; }
+tr.risk { background: #fdecea; }
+tr.excluded { background: #f3f3f3; color: #666; }
+
+.badge {
+  padding: 3px 8px;
+  border-radius: 20px;
+  font-size: 12px;
+  color: white;
+}
+
+.badge.safe { background: #4caf50; }
+.badge.warn { background: #f9a825; }
+.badge.risk { background: #e53935; }
+.badge.excluded { background: #9e9e9e; }
+</style>
+</head>
+
+<body>
+
+<header>
+  🌱 繁星推薦志願試算系統
+  <small>資料來源：Google Sheet｜邏輯：先學測、再在校%</small>
+</header>
+
+<section class="panel">
+  <div class="inputs">
+    <input id="rankPct" type="number" placeholder="在校成績%（例 14）">
+
+    <select id="chi"><option value="0">國文不採</option><option value="1">國文均標</option><option value="2">國文前標</option><option value="3">國文頂標</option></select>
+    <select id="eng"><option value="0">英文不採</option><option value="1">英文均標</option><option value="2">英文前標</option><option value="3">英文頂標</option></select>
+    <select id="mathA"><option value="0">數A不採</option><option value="1">數A均標</option><option value="2">數A前標</option><option value="3">數A頂標</option></select>
+    <select id="sci"><option value="0">自然不採</option><option value="1">自然均標</option><option value="2">自然前標</option><option value="3">自然頂標</option></select>
+    <select id="soc"><option value="0">社會不採</option><option value="1">社會均標</option><option value="2">社會前標</option><option value="3">社會頂標</option></select>
+  </div>
+
+  <button onclick="run()">開始試算</button>
+</section>
+
+<section class="result">
+  <label>
+    <input type="checkbox" id="showExcluded" checked>
+    顯示不符合校系（含原因）
+  </label>
+
+  <table>
+    <thead>
+      <tr>
+        <th>學校</th>
+        <th>科系</th>
+        <th>最低%</th>
+        <th>結果</th>
+        <th>備註 / 排除原因</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</section>
+
+<script>
+const SHEET_ID = "1S_HV66W0Iz1f9ApRScaDZB1m5NrgXWrl7YQsi2zX3oM";
+const SHEET_NAME = "majors";
+
+const subjectName = {
+  chi: "國文", eng: "英文", mathA: "數A", sci: "自然", soc: "社會"
+};
+
+const levelText = v => ["不採", "均標", "前標", "頂標"][v];
+
+async function loadData() {
+  const url = `https://opensheet.elk.sh/${SHEET_ID}/${SHEET_NAME}`;
+  return fetch(url).then(r => r.json());
+}
+
+function checkEligibility(student, dept) {
+  const failed = [];
+
+  for (const s in subjectName) {
+    const need = Number(dept[s] || 0);
+    const have = student[s];
+
+    if (need === 0) continue;
+    if (have === 0) {
+      failed.push(`${subjectName[s]}未採（需${levelText(need)}）`);
+    } else if (have < need) {
+      failed.push(`${subjectName[s]}不足（需${levelText(need)}）`);
+    }
+  }
+
+  if (student.rankPct > Number(dept.min_pct)) {
+    failed.push(`在校%不足（需 ≤ ${dept.min_pct}%）`);
+  }
+
+  return failed;
+}
+
+async function run() {
+  const student = {
+    rankPct: Number(rankPct.value),
+    chi: Number(chi.value),
+    eng: Number(eng.value),
+    mathA: Number(mathA.value),
+    sci: Number(sci.value),
+    soc: Number(soc.value)
+  };
+
+  const showExcluded = showExcludedCheckbox.checked;
+  const data = await loadData();
+  const tbody = document.getElementById("tbody");
+  tbody.innerHTML = "";
+
+  data.forEach(dept => {
+    if (!dept.school || !dept.dept) return;
+
+    const failed = checkEligibility(student, dept);
+    const excluded = failed.length > 0;
+
+    if (excluded && !showExcluded) return;
+
+    const tr = document.createElement("tr");
+    tr.className = excluded ? "excluded" : dept.risk;
+
+    tr.innerHTML = `
+      <td>${dept.school}</td>
+      <td>${dept.dept}</td>
+      <td>${dept.min_pct}%</td>
+      <td><span class="badge ${excluded ? "excluded" : dept.risk}">
+        ${excluded ? "不符" : dept.risk}
+      </span></td>
+      <td>${excluded ? failed.join("；") : dept.note || "—"}</td>
+    `;
+
+    tbody.appendChild(tr);
+  });
+}
+
+const showExcludedCheckbox = document.getElementById("showExcluded");
+</script>
+
+</body>
+</html>
